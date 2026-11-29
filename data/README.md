@@ -1,9 +1,14 @@
 # Data
 
-The repository contains two compact simulated datasets used by the examples.
-They are not installed in the Python wheel.
+The paper's simulation figure has three benchmark entries:
 
-Each dataset contains:
+| Benchmark | Panels | Repository contents |
+| --- | --- | --- |
+| [Branch-divergent gene detection](simulated/gene_detection) | A–C | Base simulated dataset |
+| [Divergence-onset estimation](simulated/onset_estimation) | D–F | Representative simulated dataset |
+| [Expression pattern recognition](simulated/pattern_recognition) | H | Benchmark description |
+
+The two example datasets are available in the source repository. Each contains:
 
 - `counts.csv`: cells by genes, with original integer counts.
 - `cell_metadata.csv`: pseudotime, size factor, and two soft branch probabilities.

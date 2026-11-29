@@ -8,7 +8,7 @@ import pandas as pd
 import divergede
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "data" / "simulated" / "simulation_2"
+DATA = ROOT / "data" / "simulated" / "gene_detection"
 OUTPUT = ROOT / "examples" / "output" / "simulation_2"
 OUTPUT.mkdir(parents=True, exist_ok=True)
 

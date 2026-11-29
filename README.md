@@ -44,11 +44,11 @@ import pandas as pd
 import divergede
 
 counts = pd.read_csv(
-    "data/simulated/simulation_1/counts.csv",
+    "data/simulated/onset_estimation/counts.csv",
     index_col=0,
 )
 cells = pd.read_csv(
-    "data/simulated/simulation_1/cell_metadata.csv",
+    "data/simulated/onset_estimation/cell_metadata.csv",
     index_col=0,
 )
 
@@ -259,15 +259,18 @@ Genes are fitted in parallel with `joblib`'s `loky` process backend.
 
 ## Reproducible examples
 
-The repository contains two simulated datasets:
+The [simulation data index](data/README.md) follows the three parts of the
+paper's simulation figure:
 
-- `simulation_1`: 500 cells and 60 true DE genes, for curve and tau evaluation;
-- `simulation_2`: 500 cells and 1000 genes, including 300 structurally
-  branch-divergent genes and 700 structural-null genes. The 300 structural DE
-  genes are balanced across early, middle, and late divergence (100 each) and
-  across weak, moderate, and strong effects (100 each).
+- [Branch-divergent gene detection](data/simulated/gene_detection)
+  (A–C) uses 500 cells and 1,000 genes, including 300 structurally divergent genes
+  balanced across divergence timing and effect sizes.
+- [Divergence-onset estimation](data/simulated/onset_estimation) (D–F) includes
+  a 500-cell, 60-gene example for estimating divergence onset and fitting curves.
+- [Expression pattern recognition](data/simulated/pattern_recognition)
+  (H) describes the separate eight-pattern benchmark.
 
-### Simulation 2 truth and evaluation definitions
+### Gene detection truth and evaluation definitions
 
 The 300 structural DE genes were sampled without replacement from the 1000
 genes and assigned nonzero branch-specific effects. The other 700 genes have
