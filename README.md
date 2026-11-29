@@ -268,7 +268,7 @@ paper's simulation figure:
 - [Divergence-onset estimation](data/simulated/onset_estimation) (D–F) includes
   a 500-cell, 60-gene example for estimating divergence onset and fitting curves.
 - [Expression pattern recognition](data/simulated/pattern_recognition)
-  (H) describes the separate eight-pattern benchmark.
+  (H) includes the first replicate of the eight-pattern benchmark.
 
 ### Gene detection truth and evaluation definitions
 
