@@ -1,6 +1,6 @@
 """Public API for DivergeDE."""
 
-from .fitting import fit, refit_failed
+from .fitting import fit, fit_from_cells, refit_failed
 from .plotting import plot_bic_vs_posttau_fc, plot_gene, plot_genes
 from .result import DivergeDEResult, ThreeBranchDivergeDEResult, load_result
 from .three_branch import fit_three_branch
@@ -14,6 +14,7 @@ __all__ = [
     "DivergeDEResult",
     "ThreeBranchDivergeDEResult",
     "fit",
+    "fit_from_cells",
     "fit_three_branch",
     "get_three_branch_composite_curves",
     "load_result",

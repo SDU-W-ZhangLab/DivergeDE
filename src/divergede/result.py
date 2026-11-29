@@ -24,6 +24,13 @@ class GeneFitResult:
 
 
 @dataclass(slots=True)
+class TimeVaryingGeneFitResult(GeneFitResult):
+    """Both r fields give size at t=0.5; log_r_slope applies to both models."""
+
+    log_r_slope: float
+
+
+@dataclass(slots=True)
 class DivergeDEResult:
     """Complete result returned by :func:`divergede.fit`."""
 

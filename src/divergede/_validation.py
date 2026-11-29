@@ -22,6 +22,8 @@ class PreparedData:
     branch_names: tuple[str, str]
     fit_mask: np.ndarray
     common_terminal: float
+    original_pseudotime: np.ndarray | None = None
+    early_mask: np.ndarray | None = None
 
 
 def _aligned_vector(values, index: pd.Index | None, name: str) -> np.ndarray:
@@ -94,6 +96,55 @@ def _select_genes(
     return matrix[:, indices], selected_names
 
 
+def _rank_time(t, probabilities, branch_names, cell_index, early_mask, cell_types, early_types):
+    """Pool early cells, then align the ranks of the two later branches."""
+    labels = None
+    if early_mask is not None:
+        if cell_types is not None or early_types is not None:
+            raise ValueError("Supply either early_mask or cell_types with early_types.")
+        mask = _aligned_vector(early_mask, cell_index, "early_mask")
+        if mask.shape != t.shape or not np.isin(mask, [0, 1]).all():
+            raise ValueError("early_mask must contain one boolean value per cell.")
+        early = mask.astype(bool)
+    else:
+        if cell_types is None or early_types is None:
+            raise ValueError("rank time requires early_mask or cell_types with early_types.")
+        labels = pd.Series(cell_types)
+        if isinstance(cell_types, pd.Series) and cell_index is not None:
+            if labels.index.has_duplicates:
+                raise ValueError("cell_types has duplicate cell identifiers.")
+            labels = labels.reindex(cell_index)
+        if len(labels) != len(t) or labels.isna().any():
+            raise ValueError("cell_types requires one nonmissing label per cell.")
+        early = labels.isin([early_types] if isinstance(early_types, str) else early_types).to_numpy()
+    n_early = int(early.sum())
+    if not 0 < n_early < len(t):
+        raise ValueError("rank time requires both early and later cells.")
+    terminal = probabilities.argmax(axis=1)
+    unresolved = (~early) & (probabilities[:, 0] == probabilities[:, 1])
+    if labels is not None:
+        for j, name in enumerate(branch_names):
+            annotated = (~early) & labels.eq(name).to_numpy(dtype=bool)
+            terminal[annotated] = j
+            unresolved[annotated] = False
+    if unresolved.any():
+        raise ValueError("Later cells require a matching branch label or a unique maximum branch probability.")
+    aligned = np.empty_like(t)
+    late_start = n_early / (len(t) - 1)
+    groups = [(early, 0., (n_early - 1) / (len(t) - 1))]
+    groups.extend(((~early) & (terminal == j), late_start, 1.) for j in (0, 1))
+    for subset, start, end in groups:
+        if start == end and subset.any():
+            aligned[subset] = start
+            continue
+        ranks = pd.Series(t[subset]).rank(method="average").to_numpy()
+        if not ranks.size or np.ptp(ranks) == 0:
+            raise ValueError("Each rank interval of positive width needs two distinct pseudotimes.")
+        aligned[subset] = start + (end - start) * ((ranks - ranks.min()) / np.ptp(ranks))
+    terminal[early] = -1
+    return aligned, early, terminal
+
+
 def prepare_data(
     counts,
     pseudotime,
@@ -102,6 +153,7 @@ def prepare_data(
     branch_names,
     size_factors,
     endpoint_branch_labels=None,
+    *, time_mode="raw", early_mask=None, cell_types=None, early_types=None,
 ) -> PreparedData:
     matrix, names, cell_index = _validate_counts(counts)
     n_cells = matrix.shape[0]
@@ -145,6 +197,17 @@ def prepare_data(
     if resolved_branch_names[0] == resolved_branch_names[1]:
         raise ValueError("branch_names must be distinct.")
 
+    original_time = rank_early = rank_labels = None
+    if time_mode == "rank":
+        original_time = t.copy()
+        t, rank_early, rank_labels = _rank_time(
+            t, probabilities, resolved_branch_names, cell_index, early_mask, cell_types, early_types
+        )
+    elif time_mode != "raw":
+        raise ValueError("time_mode must be 'raw' or 'rank'.")
+    elif any(value is not None for value in (early_mask, cell_types, early_types)):
+        raise ValueError("Early-cell annotations for rank alignment require time_mode='rank'.")
+
     if size_factors is None:
         factors = np.ones(n_cells, dtype=float)
         factor_mode = "none"
@@ -163,7 +226,10 @@ def prepare_data(
             raise ValueError("size_factors must be finite, positive, and match the number of cells.")
         factor_mode = "provided"
 
-    if endpoint_branch_labels is None:
+    if rank_labels is not None and endpoint_branch_labels is None:
+        branch1 = rank_labels == 0
+        branch2 = rank_labels == 1
+    elif endpoint_branch_labels is None:
         branch1 = probabilities[:, 0] > probabilities[:, 1]
         branch2 = probabilities[:, 1] > probabilities[:, 0]
     else:
@@ -205,4 +271,6 @@ def prepare_data(
         branch_names=resolved_branch_names,
         fit_mask=fit_mask,
         common_terminal=common_terminal,
+        original_pseudotime=original_time,
+        early_mask=rank_early,
     )

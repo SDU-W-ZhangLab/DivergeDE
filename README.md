@@ -6,8 +6,8 @@
 
 **DivergeDE detects branch-divergent genes and estimates when their expression
 trajectories begin to separate.** It fits a gene-wise negative-binomial model
-to raw counts while retaining soft branch probabilities. The original
-two-branch API remains unchanged, and an explicit two-stage API supports a
+to raw counts while retaining soft branch probabilities. The two-branch API
+preserves the original defaults, and an explicit two-stage API supports a
 three-terminal-branch topology.
 
 <p align="center">
@@ -79,6 +79,43 @@ common fitting endpoint and are not used in the expression likelihood.
 Uniform-prior fits use a deterministic expression-residual split only to break
 the initially symmetric EM solution; all subsequent responsibilities are
 updated from the expression likelihood with branch weights fixed at 0.5/0.5.
+
+### Two-branch time and dispersion options
+
+`fit()` uses the supplied [0, 1] pseudotime (`time_mode="raw"`) and estimates a
+constant gene-specific NB size separately in each model (`r="constant"`) by default.
+The following example starts from the same original pseudotime:
+
+```python
+result = divergede.fit_from_cells(counts, cells, time_mode="rank", r="shared_time_varying")
+```
+
+For the original defaults use `divergede.fit_from_cells(counts, cells)`.
+Index both tables by cell ID. This shorthand reads `pseudotime_native` (or
+`pseudotime` when supplied alone), takes the names and order of the two branches
+from their `P_<branch>` columns, and uses `size_factor_full` when present.
+Rank alignment recognizes `Shared` in `State_name`. All `fit` model options can
+also be passed explicitly, including `size_factors=None` to disable offsets.
+
+Supply the early annotation names for the dataset, or pass a boolean `early_mask`
+instead. Rank alignment pools early cells. For later cells it uses labels that
+match the resolved branch names, falling back to the larger supplied branch
+probability for other labels or when using a mask. It preserves the soft probabilities
+in the likelihood. Within each group, tied times receive average ranks. The
+early ranks are linearly mapped to [0, (m−1)/(n−1)] and both sets of late ranks
+to [m/(n−1), 1], where m is the pooled early count and n the total cell count.
+Both late groups need a time range. A later cell with tied probabilities needs a
+matching branch annotation. The result stores the fitting coordinate in `result.pseudotime` and, in rank
+mode, the input coordinate and early mask in `result.settings`. On this axis,
+fitted tau measures within-trajectory relative progress.
+
+In `r="shared_time_varying"` mode, each gene has log(size) = a + b(t − 0.5).
+The null model estimates both coefficients with slope bounds [−5, 5]. The
+alternative fixes this entire curve for both branches. The two reported size
+values refer to t = 0.5, and `summary.log_r_slope` contains b. This mode uses
+multistart L-BFGS-B (default eight branch starts, 350 maximum iterations,
+likelihood tolerance 1e-10 and gradient tolerance 1e-6). The conditional
+ΔBIC uses the same three-parameter penalty as the constant model.
 
 ## Three-branch trajectories
 

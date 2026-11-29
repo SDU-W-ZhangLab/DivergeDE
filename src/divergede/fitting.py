@@ -23,7 +23,8 @@ from ._model import (
     quick_start,
 )
 from ._validation import PreparedData, prepare_data
-from .result import DivergeDEResult, GeneFitResult, ThreeBranchDivergeDEResult
+from ._time_dispersion import fit_shared_curve
+from .result import DivergeDEResult, GeneFitResult, ThreeBranchDivergeDEResult, TimeVaryingGeneFitResult
 
 SUMMARY_COLUMNS = [
     "gene",
@@ -79,6 +80,62 @@ def _mean_posttau_log2fc(
     return float(trapezoid(pointwise_log2fc, grid) / (common_terminal - tau))
 
 
+def _constant_alternative(y, mu0, t_fit, probabilities_fit, null, kappa, tau_bounds,
+                          tau_grid_size, n_starts, max_iter, likelihood_tolerance,
+                          parameter_tolerance, warm_start):
+    grid = np.linspace(*tau_bounds, tau_grid_size)
+    starts = [
+        quick_start(y, mu0, t_fit, probabilities_fit, float(tau), null.r, kappa)
+        for tau in grid
+    ]
+    warm_candidate = None
+    if warm_start is not None:
+        warm_tau = float(np.clip(warm_start.tau, *tau_bounds))
+        warm_score = observed_loglik(
+            y,
+            mu0,
+            t_fit,
+            probabilities_fit,
+            warm_tau,
+            warm_start.delta1,
+            warm_start.delta2,
+            warm_start.r_alternative,
+            kappa,
+        )
+        warm_candidate = (
+            warm_score,
+            warm_tau,
+            float(warm_start.delta1),
+            float(warm_start.delta2),
+            float(warm_start.r_alternative),
+        )
+    starts.sort(key=lambda value: value[0], reverse=True)
+    starts = starts[: min(n_starts, len(starts))]
+    if warm_candidate is not None:
+        starts.insert(0, warm_candidate)
+    alternatives: list[AlternativeFit] = [
+        fit_alternative_start(
+            y,
+            mu0,
+            t_fit,
+            probabilities_fit,
+            start,
+            kappa,
+            tau_bounds,
+            max_iter,
+            likelihood_tolerance,
+            parameter_tolerance,
+        )
+        for start in starts
+    ]
+    finite = [value for value in alternatives if np.isfinite(value.loglik)]
+    if not finite:
+        return None
+    converged = [value for value in finite if value.converged]
+    alternative = max(converged or finite, key=lambda value: value.loglik)
+    return alternative
+
+
 def _fit_one_gene(
     index: int,
     gene: str,
@@ -98,6 +155,7 @@ def _fit_one_gene(
     likelihood_tolerance: float,
     parameter_tolerance: float,
     warm_start: GeneFitResult | None = None,
+    r: str = "constant",
 ) -> tuple[int, dict[str, object], GeneFitResult | None, str, str]:
     record = _empty_record(gene)
     try:
@@ -121,56 +179,19 @@ def _fit_one_gene(
         if not tau_upper > tau_lower:
             return index, record, None, "tau bounds are not distinct", "numerical_failure"
         tau_bounds = (tau_lower, tau_upper)
-        grid = np.linspace(tau_lower, tau_upper, tau_grid_size)
-        starts = [
-            quick_start(y, mu0, t_fit, probabilities_fit, float(tau), null.r, kappa)
-            for tau in grid
-        ]
-        warm_candidate = None
-        if warm_start is not None:
-            warm_tau = float(np.clip(warm_start.tau, *tau_bounds))
-            warm_score = observed_loglik(
-                y,
-                mu0,
-                t_fit,
-                probabilities_fit,
-                warm_tau,
-                warm_start.delta1,
-                warm_start.delta2,
-                warm_start.r_alternative,
-                kappa,
+        if r == "constant":
+            alternative = _constant_alternative(
+                y, mu0, t_fit, probabilities_fit, null, kappa, tau_bounds, tau_grid_size,
+                n_starts, max_iter, likelihood_tolerance, parameter_tolerance, warm_start,
             )
-            warm_candidate = (
-                warm_score,
-                warm_tau,
-                float(warm_start.delta1),
-                float(warm_start.delta2),
-                float(warm_start.r_alternative),
+            if alternative is None:
+                return index, record, None, "all alternative starts failed", "numerical_failure"
+        else:
+            null, alternative, slope = fit_shared_curve(
+                y, t_fit, probabilities_fit, log_size_factor_fit, X, null, tau_bounds, kappa,
+                max_iter, likelihood_tolerance, parameter_tolerance, n_starts, tau_grid_size, warm_start,
             )
-        starts.sort(key=lambda value: value[0], reverse=True)
-        starts = starts[: min(n_starts, len(starts))]
-        if warm_candidate is not None:
-            starts.insert(0, warm_candidate)
-        alternatives: list[AlternativeFit] = [
-            fit_alternative_start(
-                y,
-                mu0,
-                t_fit,
-                probabilities_fit,
-                start,
-                kappa,
-                tau_bounds,
-                max_iter,
-                likelihood_tolerance,
-                parameter_tolerance,
-            )
-            for start in starts
-        ]
-        finite = [value for value in alternatives if np.isfinite(value.loglik)]
-        if not finite:
-            return index, record, None, "all alternative starts failed", "numerical_failure"
-        converged = [value for value in finite if value.converged]
-        alternative = max(converged or finite, key=lambda value: value.loglik)
+            record["log_r_slope"] = slope
         overall_converged = bool(null.converged and alternative.converged)
         if alternative.loglik < null.loglik - 1e-7 * (1.0 + abs(null.loglik)):
             overall_converged = False
@@ -211,7 +232,8 @@ def _fit_one_gene(
                 "n_iter": int(alternative.n_iter),
             }
         )
-        details = GeneFitResult(
+        result_type = GeneFitResult if r == "constant" else TimeVaryingGeneFitResult
+        details = result_type(
             beta=np.asarray(null.beta),
             basis_spec=basis_spec,
             tau=float(alternative.tau),
@@ -219,6 +241,7 @@ def _fit_one_gene(
             delta2=float(alternative.delta2),
             r_null=float(null.r),
             r_alternative=float(alternative.r),
+            **({"log_r_slope": slope} if r == "shared_time_varying" else {}),
         )
         return index, record, details, message, fit_status
     except Exception as error:  # Keep one bad gene from stopping a genome-wide fit.
@@ -275,19 +298,34 @@ def fit(
     kappa: float = 12.0,
     tau_quantiles: tuple[float, float] = (0.05, 0.95),
     tau_grid_size: int = 9,
-    n_starts: int = 3,
-    max_iter: int = 100,
-    likelihood_tolerance: float = 1e-6,
-    parameter_tolerance: float = 1e-4,
+    n_starts: int | None = None,
+    max_iter: int | None = None,
+    likelihood_tolerance: float | None = None,
+    parameter_tolerance: float | None = None,
     n_jobs: int = 4,
     verbose: int = 1,
     endpoint_branch_labels=None,
+    *, r: str = "constant", time_mode: str = "raw", early_mask=None, cell_types=None, early_types=None,
 ) -> DivergeDEResult:
     """Fit DivergeDE to all genes or a selected subset.
 
     The three positional arguments are the only required inputs. Counts are
     modeled on their original integer scale with an unpenalized NB2 model.
+    r chooses constant sizes or a shared_time_varying log-linear size curve.
+    time_mode="rank" aligns the pooled early group and the two late branches.
+    Specify early_mask or supply cell_types with early_types for rank alignment.
     """
+    if r not in ("constant", "shared_time_varying"):
+        raise ValueError("r must be 'constant' or 'shared_time_varying'.")
+    shared = r == "shared_time_varying"
+    if n_starts is None:
+        n_starts = min(8, tau_grid_size) if shared else 3
+    if max_iter is None:
+        max_iter = 350 if shared else 100
+    if likelihood_tolerance is None:
+        likelihood_tolerance = 1e-10 if shared else 1e-6
+    if parameter_tolerance is None:
+        parameter_tolerance = 1e-6 if shared else 1e-4
     _validate_options(
         spline_df,
         kappa,
@@ -308,6 +346,7 @@ def fit(
         branch_names,
         size_factors,
         endpoint_branch_labels,
+        time_mode=time_mode, early_mask=early_mask, cell_types=cell_types, early_types=early_types,
     )
     fit_mask = prepared.fit_mask
     t_fit = prepared.pseudotime[fit_mask]
@@ -338,6 +377,7 @@ def fit(
             int(max_iter),
             float(likelihood_tolerance),
             float(parameter_tolerance),
+            r=r,
         )
         for index, gene in enumerate(prepared.gene_names)
     )
@@ -362,6 +402,7 @@ def fit(
                 int(max_iter),
                 float(likelihood_tolerance),
                 float(parameter_tolerance),
+                r=r,
             )
             for index, gene in tqdm(
                 enumerate(prepared.gene_names),
@@ -383,7 +424,8 @@ def fit(
             )
     results.sort(key=lambda value: value[0])
     records = [value[1] for value in results]
-    summary = pd.DataFrame.from_records(records, columns=SUMMARY_COLUMNS)
+    columns = SUMMARY_COLUMNS + (["log_r_slope"] if shared else [])
+    summary = pd.DataFrame.from_records(records, columns=columns)
     summary["converged"] = summary["converged"].astype(bool)
     fits = {
         prepared.gene_names[index]: value[2]
@@ -405,6 +447,8 @@ def fit(
             stacklevel=2,
         )
     settings = {
+        "r": r,
+        "time_mode": time_mode,
         "spline_df": int(spline_df),
         "kappa": float(kappa),
         "tau_quantiles": tuple(map(float, tau_quantiles)),
@@ -420,6 +464,9 @@ def fit(
         "fit_statuses": fit_statuses,
         "refit_attempts": {gene: 0 for gene in prepared.gene_names},
     }
+    if time_mode == "rank":
+        settings["original_pseudotime"] = prepared.original_pseudotime
+        settings["early_mask"] = prepared.early_mask
     return DivergeDEResult(
         summary=summary,
         fits=fits,
@@ -435,6 +482,35 @@ def fit(
         size_factor_mode=prepared.size_factor_mode,
         settings=settings,
     )
+
+
+def fit_from_cells(counts, cells: pd.DataFrame, **fit_options) -> DivergeDEResult:
+    """Fit using cell metadata indexed by cell ID and two P_<branch> columns.
+
+    Read pseudotime_native preferentially, or pseudotime if it is the only
+    time column. If present, size_factor_full supplies the default offset.
+    Rank mode uses State_name and the early label Shared unless overridden.
+    Explicit branch_names select the matching columns in the requested order.
+    """
+    if not isinstance(cells, pd.DataFrame) or not cells.columns.is_unique or not cells.index.is_unique:
+        raise ValueError("cells must be a DataFrame with unique cell IDs and column names.")
+    time_column = "pseudotime_native" if "pseudotime_native" in cells else "pseudotime"
+    if time_column not in cells:
+        raise ValueError("cells requires a pseudotime_native or pseudotime column.")
+    names = fit_options.get("branch_names")
+    if names is None:
+        names = [col[2:] for col in cells if isinstance(col, str) and col.startswith("P_")]
+    if len(names) != 2 or len(set(names)) != 2 or not all(isinstance(n, str) and n for n in names):
+        raise ValueError("Specify two distinct branch names or supply exactly two P_<branch> columns.")
+    columns = [f"P_{name}" for name in names]
+    if not all(col in cells for col in columns):
+        raise ValueError(f"Missing branch probability columns; expected {columns}.")
+    probabilities = cells.loc[:, columns].set_axis(list(names), axis="columns")
+    fit_options.setdefault("size_factors", cells.get("size_factor_full"))
+    if fit_options.get("time_mode") == "rank" and fit_options.get("early_mask") is None:
+        fit_options.setdefault("cell_types", cells.get("State_name"))
+        fit_options.setdefault("early_types", ["Shared"])
+    return fit(counts, cells[time_column], probabilities, **fit_options)
 
 
 def refit_failed(
@@ -503,11 +579,13 @@ def refit_failed(
             float(settings.get("likelihood_tolerance", 1e-6)),
             float(settings.get("parameter_tolerance", 1e-4)),
             warm_start=result.fits.get(gene),
+            r=settings.get("r", "constant"),
         )
         _, record, details, message, status = outcome
         row_index = updated.summary.index[updated.summary["gene"] == gene][0]
-        for column in SUMMARY_COLUMNS:
-            updated.summary.at[row_index, column] = record[column]
+        for column in updated.summary.columns:
+            if column in record:
+                updated.summary.at[row_index, column] = record[column]
         if details is not None:
             updated.fits[gene] = details
         message_map[gene] = message
