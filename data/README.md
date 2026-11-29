@@ -9,7 +9,6 @@ Each dataset contains:
 - `cell_metadata.csv`: pseudotime, size factor, and two soft branch probabilities.
 - `gene_truth.csv`: simulated gene-level parameters and DE truth.
 
-Future real datasets belong under `data/real/<dataset_name>/`. Large or
-restricted datasets should be distributed through a public archive; this
-repository should then contain only download and preprocessing instructions.
+The [real data directory](real/README.md) contains the mouse bone marrow and
+mouse lung datasets. Each has a README describing its source and processing.
 
