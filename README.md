@@ -11,7 +11,7 @@ preserves the original defaults, and an explicit two-stage API supports a
 three-terminal-branch topology.
 
 <p align="center">
-  <img src="docs/assets/divergede_overview.png?v=2" width="100%" alt="Overview of DivergeDE">
+  <img src="docs/assets/divergede_overview.png?v=3" width="100%" alt="DivergeDE conceptual model, gene-specific divergence onset inference, and outputs">
 </p>
 
 DivergeDE reports, for each gene:
