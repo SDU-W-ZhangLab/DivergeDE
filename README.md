@@ -257,6 +257,30 @@ Default settings are `spline_df=5`, `kappa=12.0`,
 `tau_quantiles=(0.05, 0.95)`, `tau_grid_size=9`, `n_starts=3`, and `n_jobs=4`.
 Genes are fitted in parallel with `joblib`'s `loky` process backend.
 
+### Boundary handling for two-branch fits
+
+The default, `boundary_policy="allow"`, keeps the 0.2.0 behaviour. A fit
+can converge at a numerical bound if the optimizer's other checks pass.
+For a constant-dispersion analysis that used the original boundary rule,
+pass the optional keyword to `fit` or `fit_from_cells`:
+
+```python
+result = divergede.fit(
+    counts, cells["pseudotime"], cells[["branch1_probability", "branch2_probability"]],
+    boundary_policy="legacy",
+)
+```
+
+The legacy rule marks a fit as non-converged when inverse dispersion is
+within a relative tolerance of 1e-6 of either bound, or a branch effect is
+within 1e-6 of −5 or +5. The rule applies to each start before selection.
+A lower-likelihood interior solution can therefore be selected. The result
+records the policy in `result.settings` and reuses it in `refit_failed`.
+The integration endpoint remains the common terminal time. Older 0.2.0
+installations without this keyword need the checkout linked below.
+The example below documents the separate integration convention used to
+draw panel A.
+
 ## Reproducible examples
 
 The [simulation data index](data/README.md) follows the three parts of the
@@ -305,6 +329,32 @@ evidence threshold.
 python examples/simulation_1.py
 python examples/simulation_2.py
 ```
+
+### Reproducing the simulation detection panels
+
+Download and extract the [v2 figure data](https://github.com/SDU-W-ZhangLab/DivergeDE/releases/tag/paper-figure-data-v2).
+Run `python plot_figures.py` in the extracted folder to redraw the archived panels.
+To refit DivergeDE, use the [matching source](https://github.com/SDU-W-ZhangLab/DivergeDE/tree/paper-figure-data-v2).
+Run these commands from the repository root, replacing the example archive path:
+
+```bash
+python -m pip install -e .
+python examples/reproduce_detection.py /path/to/divergede-paper-figure --jobs 4
+python /path/to/divergede-paper-figure/plot_figures.py --detection-data examples/output/reproduced_detection
+```
+
+For A–C the script refits DivergeDE at seven noise levels with
+`boundary_policy="legacy"`. It recomputes the ROC curves and AUROCs using
+the saved rankings for the other four methods. For A only, the plotting
+contrast is averaged from the fitted onset to simulated time 1, using
+100 grid points. Expect 194 true positives and 9 false positives, with
+97.0% recall and 95.6% precision. DivergeDE AUROC is 0.99436875 without
+added noise and 0.93930625 at log-scale noise SD 1.2.
+
+The [v1 download](https://github.com/SDU-W-ZhangLab/DivergeDE/releases/tag/paper-figure-data-v1)
+preserves a separate rerun with the 0.2.0 defaults. Use the v2 tag when
+reproducing the archived panels. The two downloads reflect different rules
+for accepting solutions at numerical bounds.
 
 ## Citation
 
