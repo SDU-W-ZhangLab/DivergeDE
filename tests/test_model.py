@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from divergede import _model
 from divergede._model import (
@@ -28,7 +29,8 @@ def test_branch_weights_are_normalized():
     assert np.allclose(np.exp(log_q1) + np.exp(log_q2), 1.0)
 
 
-def test_null_r_bounds_do_not_force_nonconvergence(monkeypatch):
+@pytest.mark.parametrize("policy", ["allow", "legacy"])
+def test_null_r_boundary_policy(monkeypatch, policy):
     boundary = {"r": R_MIN}
 
     def fake_minimize(*args, **kwargs):
@@ -47,12 +49,16 @@ def test_null_r_bounds_do_not_force_nonconvergence(monkeypatch):
             log_size_factor=np.zeros(3),
             max_iter=10,
             likelihood_tolerance=1e-6,
+            boundary_policy=policy,
         )
         assert np.isclose(result.r, r_value)
-        assert result.converged
+        assert result.converged == (policy == "allow")
+        if policy == "legacy":
+            assert "boundary" in result.message
 
 
-def test_alternative_parameter_bounds_do_not_force_nonconvergence(monkeypatch):
+@pytest.mark.parametrize("policy", ["allow", "legacy"])
+def test_alternative_boundary_policy(monkeypatch, policy):
     boundary = {"r": R_MIN}
     monkeypatch.setattr(_model, "observed_loglik", lambda *args, **kwargs: 0.0)
     monkeypatch.setattr(
@@ -74,7 +80,9 @@ def test_alternative_parameter_bounds_do_not_force_nonconvergence(monkeypatch):
     cases = (
         (R_MIN, 0.1, -0.1),
         (R_MAX, 0.1, -0.1),
-        (1.0, DELTA_MIN, DELTA_MAX),
+        (1.0, DELTA_MIN, 0.1),
+        (1.0, 0.1, DELTA_MAX),
+        (1.0, DELTA_MAX - 5e-7, 0.0),
     )
     for r_value, delta1, delta2 in cases:
         boundary["r"] = r_value
@@ -89,8 +97,11 @@ def test_alternative_parameter_bounds_do_not_force_nonconvergence(monkeypatch):
             max_iter=2,
             likelihood_tolerance=1e-6,
             parameter_tolerance=1e-4,
+            boundary_policy=policy,
         )
         assert np.isclose(result.r, r_value)
         assert np.isclose(result.delta1, delta1)
         assert np.isclose(result.delta2, delta2)
-        assert result.converged
+        assert result.converged == (policy == "allow")
+        if policy == "legacy":
+            assert "boundary" in result.message

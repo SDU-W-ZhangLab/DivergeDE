@@ -82,7 +82,7 @@ def _mean_posttau_log2fc(
 
 def _constant_alternative(y, mu0, t_fit, probabilities_fit, null, kappa, tau_bounds,
                           tau_grid_size, n_starts, max_iter, likelihood_tolerance,
-                          parameter_tolerance, warm_start):
+                          parameter_tolerance, warm_start, boundary_policy):
     grid = np.linspace(*tau_bounds, tau_grid_size)
     starts = [
         quick_start(y, mu0, t_fit, probabilities_fit, float(tau), null.r, kappa)
@@ -125,6 +125,7 @@ def _constant_alternative(y, mu0, t_fit, probabilities_fit, null, kappa, tau_bou
             max_iter,
             likelihood_tolerance,
             parameter_tolerance,
+            boundary_policy=boundary_policy,
         )
         for start in starts
     ]
@@ -156,6 +157,7 @@ def _fit_one_gene(
     parameter_tolerance: float,
     warm_start: GeneFitResult | None = None,
     r: str = "constant",
+    boundary_policy: str = "allow",
 ) -> tuple[int, dict[str, object], GeneFitResult | None, str, str]:
     record = _empty_record(gene)
     try:
@@ -172,6 +174,7 @@ def _fit_one_gene(
             likelihood_tolerance,
             initial_beta=None if warm_start is None else warm_start.beta,
             initial_r=None if warm_start is None else warm_start.r_null,
+            boundary_policy=boundary_policy,
         )
         mu0 = np.exp(np.clip(log_size_factor_fit + X @ null.beta, -30.0, 30.0))
         tau_lower = float(np.quantile(t_fit, tau_quantiles[0]))
@@ -183,6 +186,7 @@ def _fit_one_gene(
             alternative = _constant_alternative(
                 y, mu0, t_fit, probabilities_fit, null, kappa, tau_bounds, tau_grid_size,
                 n_starts, max_iter, likelihood_tolerance, parameter_tolerance, warm_start,
+                boundary_policy,
             )
             if alternative is None:
                 return index, record, None, "all alternative starts failed", "numerical_failure"
@@ -306,6 +310,7 @@ def fit(
     verbose: int = 1,
     endpoint_branch_labels=None,
     *, r: str = "constant", time_mode: str = "raw", early_mask=None, cell_types=None, early_types=None,
+    boundary_policy: str = "allow",
 ) -> DivergeDEResult:
     """Fit DivergeDE to all genes or a selected subset.
 
@@ -314,10 +319,19 @@ def fit(
     r chooses constant sizes or a shared_time_varying log-linear size curve.
     time_mode="rank" aligns the pooled early group and the two late branches.
     Specify early_mask or supply cell_types with early_types for rank alignment.
+
+    With constant dispersion, boundary_policy="allow" accepts otherwise
+    converged fits at the numerical bounds. "legacy" marks fits at the size
+    or branch-effect bounds as non-converged before selecting among starts.
+    This does not change the onset bounds or the post-onset integration range.
     """
     if r not in ("constant", "shared_time_varying"):
         raise ValueError("r must be 'constant' or 'shared_time_varying'.")
     shared = r == "shared_time_varying"
+    if not isinstance(boundary_policy, str) or boundary_policy not in ("allow", "legacy"):
+        raise ValueError("boundary_policy must be 'allow' or 'legacy'.")
+    if shared and boundary_policy == "legacy":
+        raise ValueError("boundary_policy='legacy' requires r='constant'.")
     if n_starts is None:
         n_starts = min(8, tau_grid_size) if shared else 3
     if max_iter is None:
@@ -378,6 +392,7 @@ def fit(
             float(likelihood_tolerance),
             float(parameter_tolerance),
             r=r,
+            boundary_policy=boundary_policy,
         )
         for index, gene in enumerate(prepared.gene_names)
     )
@@ -403,6 +418,7 @@ def fit(
                 float(likelihood_tolerance),
                 float(parameter_tolerance),
                 r=r,
+                boundary_policy=boundary_policy,
             )
             for index, gene in tqdm(
                 enumerate(prepared.gene_names),
@@ -448,6 +464,7 @@ def fit(
         )
     settings = {
         "r": r,
+        "boundary_policy": boundary_policy,
         "time_mode": time_mode,
         "spline_df": int(spline_df),
         "kappa": float(kappa),
@@ -580,6 +597,7 @@ def refit_failed(
             float(settings.get("parameter_tolerance", 1e-4)),
             warm_start=result.fits.get(gene),
             r=settings.get("r", "constant"),
+            boundary_policy=settings.get("boundary_policy", "allow"),
         )
         _, record, details, message, status = outcome
         row_index = updated.summary.index[updated.summary["gene"] == gene][0]

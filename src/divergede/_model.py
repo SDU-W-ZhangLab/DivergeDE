@@ -17,6 +17,16 @@ DELTA_MAX = 5.0
 R_MIN = 1e-4
 R_MAX = 1e6
 BRANCH_TRANSITION_SLOPE = 12.0
+_BOUNDARY_TOL = 1e-6
+
+
+def _size_at_boundary(r: float) -> bool:
+    """Relative tolerance used for the original inverse-dispersion bounds."""
+    return r <= R_MIN * (1.0 + _BOUNDARY_TOL) or r >= R_MAX * (1.0 - _BOUNDARY_TOL)
+
+
+def _effect_at_boundary(delta: float) -> bool:
+    return min(abs(delta - DELTA_MIN), abs(delta - DELTA_MAX)) <= _BOUNDARY_TOL
 
 
 @dataclass(slots=True)
@@ -134,6 +144,8 @@ def fit_null(
     likelihood_tolerance: float,
     initial_beta: np.ndarray | None = None,
     initial_r: float | None = None,
+    *,
+    boundary_policy: str = "allow",
 ) -> NullFit:
     """Fit the unpenalized H0 spline and gene-specific r."""
     y = np.asarray(y, dtype=float)
@@ -180,6 +192,9 @@ def fit_null(
         and np.isfinite(r)
     )
     message = str(result.message)
+    if boundary_policy == "legacy" and _size_at_boundary(r):
+        converged = False
+        message = "r reached its numerical boundary"
     return NullFit(beta=beta, r=r, loglik=loglik, converged=converged, message=message)
 
 
@@ -392,6 +407,8 @@ def fit_alternative_start(
     max_iter: int,
     likelihood_tolerance: float,
     parameter_tolerance: float,
+    *,
+    boundary_policy: str = "allow",
 ) -> AlternativeFit:
     """Run one unpenalized ECM start with monotonicity protection."""
     _, tau, delta1, delta2, r = start
@@ -478,4 +495,10 @@ def fit_alternative_start(
     if not np.isfinite(loglik) or not finite_parameters:
         converged = False
         message = "non-finite final likelihood or parameters"
+    elif boundary_policy == "legacy" and (
+        _effect_at_boundary(delta1) or _effect_at_boundary(delta2) or _size_at_boundary(r)
+    ):
+        # Classify every start before the caller selects the best converged fit.
+        converged = False
+        message = "a branch effect or r reached its numerical boundary"
     return AlternativeFit(tau, delta1, delta2, r, loglik, iteration, converged, message)
