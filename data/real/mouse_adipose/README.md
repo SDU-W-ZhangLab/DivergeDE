@@ -11,7 +11,7 @@ subset.
 
 - `expression.csv`: non-negative integer counts, with cells as rows and genes as columns.
 - `cell_type.csv`: marker-derived cell-state annotations used in the adipose figure.
-- `pseudotime.csv`: Palantir-based branch-soft-ECDF pseudotime scaled to [0, 1].
+- `pseudotime.csv`: Palantir-based pseudotime scaled to [0, 1].
 - `branch_probabilities.csv`: normalized Palantir fate probabilities in model order,
   with B1 in `ICAM1` and B2 in `CD142_Clec11a`.
 
